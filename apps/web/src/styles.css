@@ -101,6 +101,12 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 .login p { margin: -6px 0 4px; color: var(--ink-2); }
 .login .btn { height: 42px; justify-content: center; }
 .err { color: var(--danger); font-weight: 600; font-size: 13px; }
+.fatal { height: 100%; display: grid; place-items: center; padding: 24px; background: var(--bg); }
+.fatal > div { max-width: 420px; text-align: center; padding: 28px 32px; border-radius: 16px; background: var(--surface); border: 1px solid var(--line); box-shadow: 0 0 0 4px var(--danger-soft); }
+.fatal svg { width: 36px; height: 36px; color: var(--danger); margin-bottom: 12px; }
+.fatal h2 { margin: 0 0 6px; font-size: 16px; color: var(--ink, #fff); }
+.fatal p { margin: 0; font-size: 13px; color: var(--ink-3); }
+.fatal code { font: 500 12px var(--mono); color: var(--cyan); }
 
 /* ---------- worklist ---------- */
 .scroll { min-height: 0; overflow: auto; padding-bottom: 20px; scrollbar-width: thin; }
@@ -129,14 +135,14 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 .app.hide-left .main { --l: 0px; }
 .app.hide-right .main { --r: 0px; }
 .app.hide-left .side.left, .app.hide-right .side.right { opacity: 0; pointer-events: none; visibility: hidden; transform: scale(0.97); transition: opacity 0.3s, transform 0.4s, visibility 0s 0.4s; }
-.side { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow: auto; transition: opacity 0.3s, transform 0.4s; scrollbar-width: thin; }
+.side { display: flex; flex-direction: column; gap: 12px; min-height: 0; min-width: 0; overflow: auto; overflow-x: hidden; transition: opacity 0.3s, transform 0.4s; scrollbar-width: thin; }
 .study { display: grid; gap: 12px; }
 .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 12px; margin: 0; }
 .kv dt { color: var(--ink-3); }
 .kv dd { margin: 0; font: 500 12px var(--mono); text-align: right; overflow-wrap: anywhere; }
 .series-list { display: grid; gap: 8px; margin-top: 10px; }
 .ser {
-  display: grid; grid-template-columns: 64px 1fr; gap: 10px; align-items: center; text-align: left; padding: 8px; width: 100%;
+  display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 10px; align-items: center; text-align: left; padding: 8px; width: 100%; min-width: 0; overflow: hidden;
   border-radius: 12px; border: 1px solid var(--line); background: var(--surface-2); transition: transform 0.2s, border-color 0.2s, box-shadow 0.2s;
 }
 .ser:hover { transform: translateY(-2px); box-shadow: var(--shadow); }
@@ -146,6 +152,8 @@ button { cursor: pointer; background: none; border: 0; padding: 0; }
 .ser .thumb.idle { background: linear-gradient(100deg, var(--vp) 30%, var(--vp-2) 50%, var(--vp) 70%); background-size: 200% 100%; animation: shimmer 1.2s infinite; }
 .ser .thumb .fallback { position: absolute; inset: 0; display: grid; place-items: center; color: var(--c, var(--cyan)); font: 700 12px var(--mono); }
 .ser .thumb em { position: absolute; left: 4px; bottom: 3px; font: 600 9px var(--mono); font-style: normal; color: #fff; background: rgba(5, 12, 32, 0.7); padding: 1px 5px; border-radius: 5px; }
+.ser > span { min-width: 0; }
+.ser span.m { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ser b { font-size: 13px; line-height: 1.2; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ser span.m { font: 500 11px var(--mono); color: var(--ink-3); }
 

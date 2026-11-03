@@ -31,7 +31,19 @@ export function App() {
     return () => ac.abort();
   }, []);
 
-  if (!study) return <div role="status" style={{ padding: 24 }}>{error ?? "Carregando estudo…"}</div>;
+  if (!study) {
+    if (!error) return <div role="status" style={{ padding: 24 }}>Carregando estudo…</div>;
+    const missing = error.startsWith("Nenhum estudo");
+    return (
+      <div className="fatal" role="alert">
+        <div>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v4M12 16h.01" /></svg>
+          <h2>{missing ? "Nenhum estudo informado" : error}</h2>
+          {missing && <p>Abra o visualizador a partir do sistema ou informe <code>StudyInstanceUIDs</code> na URL.</p>}
+        </div>
+      </div>
+    );
+  }
   if (mode?.kind === "mpr") return <MprView study={study} seriesUid={mode.seriesUid} onClose={() => setMode(null)} />;
   if (mode?.kind === "fusion") return <FusionView study={study} ctSeriesUid={mode.ct} ptSeriesUid={mode.pt} onClose={() => setMode(null)} />;
   return <Viewer study={study} onOpenMpr={(seriesUid) => setMode({ kind: "mpr", seriesUid })} onOpenFusion={(ct, pt) => setMode({ kind: "fusion", ct, pt })} />;
