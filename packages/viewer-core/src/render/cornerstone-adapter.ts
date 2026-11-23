@@ -1,5 +1,5 @@
 // The only file (with tools.ts) that imports Cornerstone: swap the render engine here without touching the UI.
-import { cache, Enums, eventTarget, imageLoader, init as csInit, metaData, RenderingEngine, utilities as csUtils, type Types } from "@cornerstonejs/core";
+import { cache, Enums, eventTarget, imageLoader, imageLoadPoolManager, init as csInit, metaData, RenderingEngine, utilities as csUtils, type Types } from "@cornerstonejs/core";
 import dicomImageLoader from "@cornerstonejs/dicom-image-loader";
 import { init as toolsInit } from "@cornerstonejs/tools";
 import { utilities as metadataUtils } from "@cornerstonejs/metadata";
@@ -12,8 +12,15 @@ import { spacingOf, type PixelSpacing } from "./scale";
 
 let ready: Promise<void> | null = null;
 
-const CACHE_BYTES = 1024 * 1024 * 1024; // decoded-image LRU ceiling; Cornerstone evicts least-recently-used beyond it
-const PREFETCH_AHEAD = 3;
+const MiB = 1024 * 1024;
+/** Decoded-image LRU ceiling (Cornerstone evicts least-recently-used beyond it): ~20% of the device RAM, between 256 MiB and 1 GiB. */
+export function cacheBytes(deviceMemoryGb: number | undefined = (navigator as Navigator & { deviceMemory?: number }).deviceMemory): number {
+  if (!deviceMemoryGb) return 768 * MiB; // API missing (Firefox/Safari): keep a middle ground
+  return Math.max(256 * MiB, Math.min(1024 * MiB, Math.round(deviceMemoryGb * 1024 * 0.2) * MiB));
+}
+const PREFETCH_AHEAD = 8;
+const PREFETCH_BEHIND = 2;
+const MAX_SERIES_CACHED = 40; // series whose frame lists/instance JSON are kept (oldest dropped first)
 
 function assertWebGL2() {
   if (!document.createElement("canvas").getContext("webgl2"))
@@ -26,8 +33,13 @@ export function initRender(): Promise<void> {
     assertWebGL2();
     await csInit();
     toolsInit();
-    dicomImageLoader.init();
-    cache.setMaxCacheSize(CACHE_BYTES);
+    // decode in parallel on the cores we have, leaving one for the UI thread
+    dicomImageLoader.init({ maxWebWorkers: Math.max(2, Math.min((navigator.hardwareConcurrency || 4) - 1, 6)) });
+    // slices the reader is waiting for come first; prefetch and thumbnails must never starve them
+    imageLoadPoolManager.setMaxSimultaneousRequests(Enums.RequestType.Interaction, 8);
+    imageLoadPoolManager.setMaxSimultaneousRequests(Enums.RequestType.Prefetch, 6);
+    imageLoadPoolManager.setMaxSimultaneousRequests(Enums.RequestType.Thumbnail, 2);
+    cache.setMaxCacheSize(cacheBytes());
   })().catch((e) => {
     ready = null; // allow retry after a failed init
     throw e;
@@ -40,25 +52,40 @@ const instanceOf = new Map<string, FrameRef["instance"]>();
 
 // Series metadata is needed by both the viewport and its sidebar thumbnail: fetch it once per series.
 const framesCache = new Map<string, Promise<FrameRef[]>>();
+const seriesIds = new Map<string, string[]>(); // series key -> its imageIds (to drop instanceOf entries on eviction)
 
 function seriesFrames(base: string, studyUid: string, seriesUid: string): Promise<FrameRef[]> {
   const key = `${studyUid}/${seriesUid}`;
   let p = framesCache.get(key);
-  if (!p) {
-    p = getSeriesFrames(base, studyUid, seriesUid).then(async (all) => {
-      // drop non-image instances (SR, PR, KO...): no Rows/Columns means nothing to draw
-      const frames = all.filter((f) => f.instance["00280010"] && f.instance["00280011"]);
-      frames.forEach((f) => instanceOf.set(f.imageId, f.instance));
-      await Promise.all(frames.map((f) => metadataUtils.addDicomWebInstance(f.imageId, f.instance as Record<string, unknown>)));
-      return frames;
-    });
-    p.catch(() => framesCache.delete(key)); // do not cache failures
+  if (p) {
+    framesCache.delete(key); // re-insert: Map order = recency, so the oldest series is the one evicted
     framesCache.set(key, p);
+    return p;
+  }
+  p = getSeriesFrames(base, studyUid, seriesUid).then(async (all) => {
+    // drop non-image instances (SR, PR, KO...): no Rows/Columns means nothing to draw
+    const frames = all.filter((f) => f.instance["00280010"] && f.instance["00280011"]);
+    frames.forEach((f) => instanceOf.set(f.imageId, f.instance));
+    // register in slices so a 1000-instance series does not freeze the main thread in one long task
+    for (let i = 0; i < frames.length; i += 100) {
+      await Promise.all(frames.slice(i, i + 100).map((f) => metadataUtils.addDicomWebInstance(f.imageId, f.instance as Record<string, unknown>)));
+      if (i + 100 < frames.length) await new Promise((r) => setTimeout(r, 0));
+    }
+    seriesIds.set(key, frames.map((f) => f.imageId));
+    return frames;
+  });
+  p.catch(() => framesCache.delete(key)); // do not cache failures
+  framesCache.set(key, p);
+  while (framesCache.size > MAX_SERIES_CACHED) {
+    const oldest = framesCache.keys().next().value as string;
+    framesCache.delete(oldest);
+    for (const id of seriesIds.get(oldest) ?? []) instanceOf.delete(id); // raw instance JSON is the heavy part
+    seriesIds.delete(oldest);
   }
   return p;
 }
 
-export const clearSeriesCache = () => framesCache.clear();
+export const clearSeriesCache = () => { framesCache.clear(); seriesIds.clear(); instanceOf.clear(); };
 
 /** Registers metadata for the series and returns its ordered imageIds. */
 export async function loadSeries(base: string, studyUid: string, seriesUid: string, signal?: AbortSignal): Promise<string[]> {
@@ -74,7 +101,7 @@ export function windowToBytes(values: ArrayLike<number>, invert: boolean): Uint8
   const n = values.length;
   const step = Math.max(1, Math.floor(n / 4096));
   const sample: number[] = [];
-  for (let i = 0; i < n; i += step) sample.push(values[i]!);
+  for (let i = 0; i < n; i += step) { const v = values[i]!; if (Number.isFinite(v)) sample.push(v); }
   sample.sort((x, y) => x - y);
   const lo = sample[Math.floor(sample.length * 0.01)] ?? 0;
   let hi = sample[Math.floor(sample.length * 0.99)] ?? lo + 1;
@@ -87,16 +114,45 @@ export function windowToBytes(values: ArrayLike<number>, invert: boolean): Uint8
   return out;
 }
 
+/** DICOMweb "rendered" JPEG of one single-frame instance, letterboxed into the canvas. False = unsupported/failed: use the decode path. */
+async function paintRendered(base: string, studyUid: string, seriesUid: string, f: FrameRef, ctx: CanvasRenderingContext2D, W: number, H: number): Promise<boolean> {
+  const sop = f.instance["00080018"]?.Value?.[0];
+  const frames = f.instance["00280008"]?.Value?.[0];
+  if (typeof sop !== "string" || (frames != null && Number(frames) > 1)) return false; // multiframe: the per-frame URL differs
+  try {
+    const enc = encodeURIComponent;
+    const r = await fetch(`${base}/studies/${enc(studyUid)}/series/${enc(seriesUid)}/instances/${enc(sop)}/rendered?viewport=${W},${H}`, {
+      credentials: "include", headers: { Accept: "image/jpeg" },
+    });
+    if (!r.ok || !(r.headers.get("content-type") ?? "").startsWith("image/")) return false;
+    const bmp = await createImageBitmap(await r.blob());
+    try {
+      const s = Math.min(W / bmp.width, H / bmp.height);
+      const dw = Math.max(1, Math.round(bmp.width * s)), dh = Math.max(1, Math.round(bmp.height * s));
+      ctx.fillStyle = "#000";
+      ctx.fillRect(0, 0, W, H);
+      ctx.drawImage(bmp, Math.round((W - dw) / 2), Math.round((H - dh) / 2), dw, dh);
+    } finally {
+      bmp.close();
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Paints the middle image of a series into `canvas` (sidebar preview). Rejects for non-image series. */
 export async function renderThumbnail(base: string, studyUid: string, seriesUid: string, canvas: HTMLCanvasElement): Promise<void> {
   await initRender();
   const frames = await seriesFrames(base, studyUid, seriesUid);
   const f = frames[Math.floor(frames.length / 2)];
   if (!f) throw new Error("Série sem imagens.");
-  const img = await imageLoader.loadAndCacheImage(f.imageId);
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Canvas indisponível.");
   const { width: W, height: H } = canvas;
+  // Fast path: the PACS renders a small JPEG (a few KB) instead of us downloading, decoding and windowing the full frame.
+  if (await paintRendered(base, studyUid, seriesUid, f, ctx, W, H)) return;
+  const img = await imageLoader.loadAndCacheImage(f.imageId);
   const scale = Math.min(W / img.columns, H / img.rows);
   const dw = Math.max(1, Math.round(img.columns * scale));
   const dh = Math.max(1, Math.round(img.rows * scale));
@@ -108,8 +164,10 @@ export async function renderThumbnail(base: string, studyUid: string, seriesUid:
   }
   const px = img.getPixelData();
   const scaled = !!img.preScale?.scaled; // already in modality units (e.g. HU)
-  const slope = scaled ? 1 : img.slope ?? 1;
-  const intercept = scaled ? 0 : img.intercept ?? 0;
+  // DICOM JSON carries DS values (RescaleSlope/Intercept) as strings: coerce, or "px * slope + intercept" turns into NaN (black thumbnail)
+  const num = (v: unknown, fallback: number) => { const n = Number(v); return Number.isFinite(n) ? n : fallback; };
+  const slope = scaled ? 1 : num(img.slope, 1);
+  const intercept = scaled ? 0 : num(img.intercept, 0);
   const values = new Float32Array(px.length);
   for (let i = 0; i < px.length; i++) values[i] = px[i]! * slope + intercept;
   const bytes = windowToBytes(values, !!img.invert);
@@ -195,9 +253,9 @@ export class StackView {
     const onImage = (e: Event) => {
       const d = (e as CustomEvent<{ imageIdIndex?: number }>).detail;
       if (typeof d?.imageIdIndex === "number") { this.idx = d.imageIdIndex; this.prefetch(); }
-      this.emit();
+      this.emitSoon();
     };
-    const onView = () => this.emit();
+    const onView = () => this.emitSoon();
     const evs: Array<[string, (e: Event) => void]> = [
       [Enums.Events.STACK_NEW_IMAGE, onImage],
       [Enums.Events.VOI_MODIFIED, onView],
@@ -270,8 +328,18 @@ export class StackView {
   }
 
   private emit() {
+    cancelAnimationFrame(this.emitFrame);
+    this.emitFrame = 0;
     const s = this.state();
     this.listeners.forEach((l) => l(s));
+  }
+
+  // Cornerstone fires VOI/camera/new-image events many times per drag or scroll tick; state() reads the viewport
+  // and React re-renders on every call, so coalesce the event-driven ones into one notification per frame.
+  private emitFrame = 0;
+  private emitSoon() {
+    if (this.emitFrame) return;
+    this.emitFrame = requestAnimationFrame(() => { this.emitFrame = 0; this.emit(); });
   }
 
   async show(imageIds: string[]) {
@@ -312,10 +380,19 @@ export class StackView {
 
   /** Warm the cache a few slices ahead in the scroll direction (bounded; Cornerstone's LRU caps memory). */
   private prefetch() {
-    for (let k = 1; k <= PREFETCH_AHEAD; k++) {
-      const id = this.ids[this.idx + k * this.lastDir];
-      if (id) void imageLoader.loadAndCacheImage(id).catch(() => {});
-    }
+    const want = (k: number) => this.ids[this.idx + k];
+    // nearest first (lower priority number = earlier), scroll direction first, a couple of slices behind for back-scrolling
+    const order: number[] = [];
+    for (let k = 1; k <= PREFETCH_AHEAD; k++) order.push(k * this.lastDir);
+    for (let k = 1; k <= PREFETCH_BEHIND; k++) order.push(-k * this.lastDir);
+    order.forEach((off, rank) => {
+      const id = want(off);
+      if (!id || cache.getImageLoadObject(id)) return; // already cached or loading
+      imageLoadPoolManager.addRequest(
+        () => imageLoader.loadAndCacheImage(id).then(() => undefined, () => undefined),
+        Enums.RequestType.Prefetch, { imageId: id }, rank,
+      );
+    });
   }
 
   setWindow(ww: number, wc: number) {
@@ -389,7 +466,7 @@ export class StackView {
     let value = raw;
     if (!img.preScale?.scaled) {
       const lut = metaData.get("modalityLutModule", imageId) as { rescaleSlope?: number; rescaleIntercept?: number } | undefined;
-      value = raw * (lut?.rescaleSlope ?? 1) + (lut?.rescaleIntercept ?? 0);
+      value = raw * (Number(lut?.rescaleSlope) || 1) + (Number(lut?.rescaleIntercept) || 0); // DS values may arrive as strings
     }
     return { value, col: i, row: j, unit: img.metadata?.Modality === "CT" ? "HU" : "" };
   }
@@ -405,6 +482,7 @@ export class StackView {
 
   /** Releases GL resources and decoded images so the next study starts clean. */
   destroy() {
+    cancelAnimationFrame(this.emitFrame);
     this.off.forEach((f) => f());
     this.listeners.clear();
     this.engine.disableElement(this.viewportId);

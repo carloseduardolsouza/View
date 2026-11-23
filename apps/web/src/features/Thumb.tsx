@@ -1,5 +1,5 @@
 import { renderThumbnail } from "@view/viewer-core";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { memo, useEffect, useRef, useState, type CSSProperties } from "react";
 import { DICOMWEB } from "../api";
 import { modalityColor } from "../format";
 
@@ -19,7 +19,7 @@ const enqueue = (work: () => Promise<void>) =>
   new Promise<void>((resolve, reject) => { queue.push(() => work().then(resolve, reject)); pump(); });
 
 /** Preview of a series (middle image), loaded only once it scrolls into view. Falls back to the modality for non-image series. */
-export function Thumb({ studyUid, seriesUid, modality }: { studyUid: string; seriesUid: string; modality: string }) {
+function ThumbImpl({ studyUid, seriesUid, modality }: { studyUid: string; seriesUid: string; modality: string }) {
   const box = useRef<HTMLSpanElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [state, setState] = useState<"idle" | "ok" | "fail">("idle");
@@ -48,3 +48,5 @@ export function Thumb({ studyUid, seriesUid, modality }: { studyUid: string; ser
     </span>
   );
 }
+
+export const Thumb = memo(ThumbImpl);
