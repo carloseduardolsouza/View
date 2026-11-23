@@ -1,10 +1,14 @@
 import { searchStudies, type StudySummary } from "@view/dicom-client";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { DICOMWEB } from "./api";
-import { FusionView } from "./features/FusionView";
-import { MprView } from "./features/MprView";
 import { Viewer } from "./features/Viewer";
+import { prefetchSeries } from "./lib/series-prefetch";
 import { rememberStudy } from "./lib/worklist";
+
+// MPR/3D and fusion pull in the volume loader and are rarely opened: keep them out of the initial bundle.
+const FusionView = lazy(() => import("./features/FusionView").then((m) => ({ default: m.FusionView })));
+const MprView = lazy(() => import("./features/MprView").then((m) => ({ default: m.MprView })));
+const Loading = () => <div role="status" style={{ padding: 24 }}>Carregando…</div>;
 
 // MPR and fusion create their own render engine and replace the stack viewer while open: they never coexist.
 type Mode = { kind: "mpr"; seriesUid: string } | { kind: "fusion"; ct: string; pt: string } | null;
@@ -21,6 +25,7 @@ export function App() {
     const uid = studyUidFromUrl();
     if (!uid) return setError("Nenhum estudo informado (StudyInstanceUIDs).");
     const ac = new AbortController();
+    prefetchSeries(uid); // series list loads in parallel with the study lookup instead of after it
     searchStudies(DICOMWEB, { StudyInstanceUID: uid, limit: "1" }, ac.signal)
       .then((rows) => {
         if (!rows[0]) return setError("Estudo não encontrado.");
@@ -44,7 +49,7 @@ export function App() {
       </div>
     );
   }
-  if (mode?.kind === "mpr") return <MprView study={study} seriesUid={mode.seriesUid} onClose={() => setMode(null)} />;
-  if (mode?.kind === "fusion") return <FusionView study={study} ctSeriesUid={mode.ct} ptSeriesUid={mode.pt} onClose={() => setMode(null)} />;
+  if (mode?.kind === "mpr") return <Suspense fallback={<Loading />}><MprView study={study} seriesUid={mode.seriesUid} onClose={() => setMode(null)} /></Suspense>;
+  if (mode?.kind === "fusion") return <Suspense fallback={<Loading />}><FusionView study={study} ctSeriesUid={mode.ct} ptSeriesUid={mode.pt} onClose={() => setMode(null)} /></Suspense>;
   return <Viewer study={study} onOpenMpr={(seriesUid) => setMode({ kind: "mpr", seriesUid })} onOpenFusion={(ct, pt) => setMode({ kind: "fusion", ct, pt })} />;
 }

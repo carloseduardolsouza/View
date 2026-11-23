@@ -1,5 +1,6 @@
 import type { Preferences } from "@view/contracts";
-import { DicomHttpError, searchSeries, type SeriesSummary, type StudySummary } from "@view/dicom-client";
+import { takeSeries } from "../lib/series-prefetch";
+import { DicomHttpError, findPriorStudies, searchSeries, type SeriesSummary, type StudySummary } from "@view/dicom-client";
 import {
   allAnnotations, BUILTIN_PROTOCOLS, clearAnnotations, createAnnotationHistory, clearSeriesCache, compatibility, crossing, describeAnnotation, getAnnotationByUid, hasStats, initRender, NO_SYNC,
   instanceOfImageId, presetsFor, protocolFromLayout, removeAnnotation, resolveProtocol, restore, selectAnnotation, serialize, setAnnotationsVisible, ToolSession, upsertProtocol, ViewSync, watchAnnotations,
@@ -67,6 +68,9 @@ export function Viewer({ study, onOpenMpr, onOpenFusion }: ViewerProps) {
 
   const [series, setSeries] = useState<SeriesSummary[]>([]);
   const [extra, setExtra] = useState<Extra>({});
+  const [priors, setPriors] = useState<StudySummary[]>([]); // other studies of the same patient in the PACS
+  const [openExams, setOpenExams] = useState<Set<string>>(() => new Set()); // expanded prior exams
+  const [loadingExam, setLoadingExam] = useState<string | null>(null);
   const [seriesError, setSeriesError] = useState("");
   const [layout, setLayout] = useState<Layout>(1);
   const [cells, setCells] = useState<Cells>([null, null, null, null]);
@@ -132,8 +136,9 @@ export function Viewer({ study, onOpenMpr, onOpenFusion }: ViewerProps) {
   // ---- series list (the default layout/assignment comes from the hanging protocol effect below) ----
   useEffect(() => {
     const ac = new AbortController();
-    searchSeries(DICOMWEB, studyUid, ac.signal)
+    takeSeries(studyUid, ac.signal)
       .then((s) => {
+        if (ac.signal.aborted) return;
         setSeries(s);
         if (!s.length) setSeriesError("Este estudo não tem séries.");
       })
@@ -144,6 +149,32 @@ export function Viewer({ study, onOpenMpr, onOpenFusion }: ViewerProps) {
       });
     return () => ac.abort();
   }, [studyUid]);
+
+  // ---- the patient's other exams (non-blocking: a failure just leaves the list empty) ----
+  useEffect(() => {
+    const ac = new AbortController();
+    findPriorStudies(DICOMWEB, study, ac.signal)
+      .then((p) => { if (!ac.signal.aborted) setPriors(p); })
+      .catch(() => { /* optional panel */ });
+    return () => ac.abort();
+  }, [study.studyUid, study.patientId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // expanding an exam loads its series on demand; it never changes what is on screen
+  async function toggleExam(s: StudySummary) {
+    const open = openExams.has(s.studyUid);
+    setOpenExams((o) => { const n = new Set(o); if (open) n.delete(s.studyUid); else n.add(s.studyUid); return n; });
+    if (open || extra[s.studyUid]) return;
+    setLoadingExam(s.studyUid);
+    try {
+      const ss = await searchSeries(DICOMWEB, s.studyUid);
+      setExtra((x) => ({ ...x, [s.studyUid]: { study: s, series: ss } }));
+    } catch {
+      setSeriesError("Não foi possível carregar as séries do exame.");
+      setOpenExams((o) => { const n = new Set(o); n.delete(s.studyUid); return n; });
+    } finally {
+      setLoadingExam(null);
+    }
+  }
 
   // ---- tool session (needs the engine initialised) ----
   useEffect(() => {
@@ -399,6 +430,7 @@ export function Viewer({ study, onOpenMpr, onOpenFusion }: ViewerProps) {
       const free = cells.slice(0, layout).findIndex((c) => !c);
       const target = layout === 1 ? 1 : free >= 0 ? free : (active + 1) % layout;
       setExtra((x) => ({ ...x, [prior.studyUid]: { study: prior, series: ss } }));
+      setOpenExams((o) => new Set(o).add(prior.studyUid));
       if (layout === 1) setLayout(2);
       assignSeries({ studyUid: prior.studyUid, seriesUid: first.seriesUid }, target);
       setActive(target);
@@ -634,13 +666,34 @@ export function Viewer({ study, onOpenMpr, onOpenFusion }: ViewerProps) {
             <h3>Séries</h3>
             {seriesError && <div role="alert" className="err" style={{ marginTop: 8 }}>{seriesError}</div>}
             <div className="series-list">{series.map((s) => seriesCard(studyUid, s))}</div>
-            {Object.values(extra).map((e) => (
-              <div key={e.study.studyUid}>
-                <h4 className="ser-head">Exame de {dicomDate(e.study.date)}{e.study.description && ` · ${e.study.description}`}</h4>
-                <div className="series-list">{e.series.map((s) => seriesCard(e.study.studyUid, s))}</div>
-              </div>
-            ))}
           </section>
+          {priors.length > 0 && (
+            <section className="card pad exams" style={{ "--i": 3 } as CSSProperties}>
+              <h3>Exames do paciente <small>({priors.length})</small></h3>
+              {priors.map((p) => {
+                const open = openExams.has(p.studyUid);
+                const ss = extra[p.studyUid]?.series;
+                return (
+                  <div key={p.studyUid} className="exam" data-open={open}>
+                    <button className="exam-head" aria-expanded={open} onClick={() => void toggleExam(p)}
+                      title="Clique para mostrar as séries deste exame">
+                      <span className="chev" aria-hidden>{open ? "▾" : "▸"}</span>
+                      <span className="exam-info">
+                        <b>{dicomDate(p.date)}{p.modalities.length > 0 && ` · ${p.modalities.join(" ")}`}</b>
+                        <span className="m">{p.description || "Sem descrição"}{p.seriesCount != null && ` · ${p.seriesCount} séries`}</span>
+                      </span>
+                    </button>
+                    {open && (
+                      <div className="series-list">
+                        {loadingExam === p.studyUid && !ss && <div className="m">Carregando séries…</div>}
+                        {ss?.map((s) => seriesCard(p.studyUid, s))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </section>
+          )}
         </aside>
 
         <section className="center">

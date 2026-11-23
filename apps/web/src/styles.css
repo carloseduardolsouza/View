@@ -338,6 +338,16 @@ input[type="range"]::-moz-range-thumb { width: 12px; height: 12px; border-radius
 .pacs .card { box-shadow: none; border-radius: 12px; animation-duration: 0.35s; }
 .pacs .pad { padding: 12px; }
 .pacs .side { gap: 8px; }
+.exams h3 small { color: var(--ink-3); font-weight: 500; }
+.exam { margin-top: 6px; border: 1px solid var(--line, transparent); border-radius: 10px; }
+.exam-head { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; background: transparent; border: 0; border-radius: 10px; color: inherit; text-align: left; cursor: pointer; }
+.exam-head:hover { background: var(--surface-2); }
+.exam[data-open="true"] > .exam-head { background: var(--accent-soft); }
+.exam .chev { width: 12px; color: var(--ink-3); }
+.exam-info { min-width: 0; flex: 1; }
+.exam-info b { display: block; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.exam-info .m { display: block; font: 500 11px var(--mono); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.exam .series-list { margin: 4px 6px 8px; }
 .pacs .ser { background: transparent; border-color: transparent; transition: background 0.18s, border-color 0.18s, transform 0.18s; }
 .pacs .ser:hover { background: var(--surface-2); transform: none; box-shadow: none; }
 .pacs .ser[aria-current="true"] { background: var(--accent-soft); border-color: var(--accent); box-shadow: none; }
