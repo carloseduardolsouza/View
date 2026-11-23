@@ -191,6 +191,9 @@ export function ViewportCell(p: CellProps) {
       )}
       {!p.cell && !error && <div className="vp-msg"><span>Arraste uma série para cá</span></div>}
       {over && <div className="vp-drop" aria-hidden="true">Solte para abrir aqui</div>}
+      {ready && s.loading && !error && (
+        <div className="vp-busy" role="status" aria-live="polite"><div className="spinner" /><span>Carregando imagem {s.index + 1}…</span></div>
+      )}
       {loading && !error && <div className="vp-msg"><div className="spinner" /><span>Carregando imagens…</span></div>}
       {error && <div role="alert" className="vp-msg error">{error}</div>}
     </div>

@@ -48,7 +48,7 @@ import { ViewSync } from "./sync";
 import type { StackView, ViewState } from "./cornerstone-adapter";
 
 function fake(geom: SeriesGeometry, count: number, onEmit: (s: ViewState) => void) {
-  const st: ViewState = { index: 0, count, ww: 400, wc: 40, zoom: 1, rotation: 0, flipH: false, flipV: false, invert: false, orient: null, pan: [0, 0], spacing: null, pxPerMm: null, imageId: null };
+  const st: ViewState = { index: 0, count, ww: 400, wc: 40, zoom: 1, rotation: 0, flipH: false, flipV: false, invert: false, orient: null, pan: [0, 0], spacing: null, pxPerMm: null, imageId: null, loading: false };
   const v = {
     geometry: () => geom, count, state: () => ({ ...st }),
     goTo(i: number) { if (i !== st.index) { st.index = i; onEmit({ ...st }); } },

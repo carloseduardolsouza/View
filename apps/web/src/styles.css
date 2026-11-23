@@ -267,6 +267,8 @@ kbd { font: 600 11px var(--mono); background: var(--surface-2); border: 1px soli
 .vp-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vp-msg { position: absolute; inset: 0; display: grid; place-items: center; align-content: center; gap: 6px; text-align: center; padding: 24px; color: #9fb6e8; font-weight: 600; pointer-events: none; }
 .vp-msg.error { color: #ff9a92; }
+.vp-busy { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 4; display: grid; justify-items: center; gap: 8px; padding: 14px 18px; border-radius: 14px; background: rgba(5, 12, 32, 0.72); color: #cfe0ff; font: 600 12px var(--mono); pointer-events: none; }
+.vp-busy .spinner { width: 36px; height: 36px; }
 .spinner { position: relative; width: 56px; height: 56px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.1); border-top-color: var(--cyan); border-right-color: var(--accent-2); animation: spin 1s linear infinite; }
 .spinner::before { content: ""; position: absolute; inset: 8px; border-radius: 50%; border: 2px solid transparent; border-bottom-color: var(--cyan); animation: spin 1.6s linear infinite reverse; }
 .spinner::after { content: ""; position: absolute; inset: 22px; border-radius: 50%; background: var(--cyan); animation: pulse 1.2s ease-in-out infinite; }

@@ -203,9 +203,11 @@ export interface ViewState {
   spacing: PixelSpacing | null;
   /** on-screen pixels per mm along rows (for the scale bar); null when spacing is null or the viewport has no size */
   pxPerMm: number | null;
+  /** the slice being scrolled to is still downloading/decoding (the previous one stays on screen) */
+  loading: boolean;
 }
 
-const EMPTY: ViewState = { index: 0, count: 0, ww: null, wc: null, zoom: 1, rotation: 0, flipH: false, flipV: false, invert: false, orient: null, pan: [0, 0], imageId: null, spacing: null, pxPerMm: null };
+const EMPTY: ViewState = { index: 0, count: 0, ww: null, wc: null, zoom: 1, rotation: 0, flipH: false, flipV: false, invert: false, orient: null, pan: [0, 0], imageId: null, spacing: null, pxPerMm: null, loading: false };
 
 // One RenderingEngine for every viewport (what Cornerstone expects): one engine per cell breaks vtk's shared GL state
 // and leaves some viewports blank. Reference-counted so it is released when the last viewport goes away.
@@ -238,6 +240,9 @@ export class StackView {
   private idx = 0;
   private lastDir = 1;
   private ids: string[] = [];
+  // Scrolling onto a slice that is not decoded yet: wait for it (spinner) instead of letting further scroll steps skip it.
+  private waitFor: number | null = null;
+  private queued = 0; // steps asked for while waiting (capped: do not replay a long burst later)
 
   /** Use instead of `new`: Cornerstone must be initialised before a RenderingEngine exists. */
   static async create(element: HTMLDivElement): Promise<StackView> {
@@ -252,9 +257,27 @@ export class StackView {
 
     const onImage = (e: Event) => {
       const d = (e as CustomEvent<{ imageIdIndex?: number }>).detail;
-      if (typeof d?.imageIdIndex === "number") { this.idx = d.imageIdIndex; this.prefetch(); }
+      if (typeof d?.imageIdIndex === "number") {
+        this.idx = d.imageIdIndex; this.prefetch();
+        if (this.waitFor === d.imageIdIndex) this.settle();
+      }
       this.emitSoon();
     };
+    // a slice that fails to load must not leave the viewport waiting forever
+    const onFail = (e: Event) => {
+      const id = (e as CustomEvent<{ imageId?: string }>).detail?.imageId;
+      if (this.waitFor !== null && id && id === this.ids[this.waitFor]) { this.queued = 0; this.waitFor = null; this.emitSoon(); }
+    };
+    eventTarget.addEventListener(Enums.Events.IMAGE_LOAD_FAILED, onFail);
+    this.off.push(() => eventTarget.removeEventListener(Enums.Events.IMAGE_LOAD_FAILED, onFail));
+    // wheel: one slice per notch, in order, waiting for slices that are still loading (replaces Cornerstone's scroll-on-wheel)
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || !this.ids.length) return;
+      e.preventDefault();
+      if (e.deltaY) this.scrollBy(e.deltaY > 0 ? 1 : -1);
+    };
+    element.addEventListener("wheel", onWheel, { passive: false });
+    this.off.push(() => element.removeEventListener("wheel", onWheel));
     const onView = () => this.emitSoon();
     const evs: Array<[string, (e: Event) => void]> = [
       [Enums.Events.STACK_NEW_IMAGE, onImage],
@@ -305,7 +328,7 @@ export class StackView {
     return {
       index: this.idx, count: this.ids.length, ww: voi?.ww ?? null, wc: voi?.wc ?? null,
       zoom: this.viewport.getZoom?.() ?? 1, rotation, flipH, flipV, invert: !!props.invert, orient, pan: [pan[0] ?? 0, pan[1] ?? 0], imageId,
-      spacing, pxPerMm: spacing ? this.pxPerMm(cam, spacing) : null,
+      spacing, pxPerMm: spacing ? this.pxPerMm(cam, spacing) : null, loading: this.waitFor !== null,
     };
   }
 
@@ -344,6 +367,8 @@ export class StackView {
 
   async show(imageIds: string[]) {
     this.ids = imageIds;
+    this.waitFor = null;
+    this.queued = 0;
     try {
       await this.viewport.setStack(imageIds, 0);
     } catch (e) {
@@ -367,6 +392,10 @@ export class StackView {
     if (n !== this.idx) {
       this.lastDir = n > this.idx ? 1 : -1;
       this.idx = n;
+      this.queued = 0;
+      // not decoded yet: flag it so the UI shows the loader until Cornerstone reports this slice
+      const id = this.ids[n];
+      this.waitFor = id && !cache.getImage(id) ? n : null;
       void this.viewport.setImageIdIndex(n);
       this.prefetch();
       this.emit();
@@ -374,8 +403,21 @@ export class StackView {
     return n;
   }
 
+  /** One step in order. While the target slice is still loading, further steps wait (at most 2) instead of skipping it. */
   scrollBy(delta: number): number {
+    if (this.waitFor !== null) {
+      this.queued = Math.max(-2, Math.min(2, this.queued + delta));
+      return this.idx;
+    }
     return this.goTo(this.idx + delta);
+  }
+
+  /** The awaited slice is on screen: replay one queued step, if any. */
+  private settle() {
+    this.waitFor = null;
+    const q = this.queued;
+    this.queued = 0;
+    if (q) this.scrollBy(Math.sign(q));
   }
 
   /** Warm the cache a few slices ahead in the scroll direction (bounded; Cornerstone's LRU caps memory). */

@@ -58,7 +58,8 @@ export class ToolSession {
       // the 2nd argument IS the tool configuration (not wrapped in { configuration }): a wrapper silently keeps the default window.prompt()
       g.addTool(c.toolName, isText ? text : undefined);
     }
-    g.setToolActive(TOOLS.scroll, { bindings: [{ mouseButton: ToolEnums.MouseBindings.Wheel }] });
+    // the wheel is handled by StackView itself (it waits for unloaded slices instead of skipping them); the scroll tool only owns the left-drag mode
+    g.setToolPassive(TOOLS.scroll);
     g.setToolActive(TOOLS.pan, { bindings: [{ mouseButton: ToolEnums.MouseBindings.Auxiliary }] });
     g.setToolActive(TOOLS.zoom, { bindings: [{ mouseButton: ToolEnums.MouseBindings.Secondary }] });
     this.setActive("windowLevel");
@@ -97,9 +98,9 @@ export class ToolSession {
       else if (this.active === "zoom" || this.active === "pan") this.group.setToolActive(prev, { bindings: [{ mouseButton: this.active === "pan" ? ToolEnums.MouseBindings.Auxiliary : ToolEnums.MouseBindings.Secondary }] });
     }
     if (id === "scroll") {
-      this.group.setToolActive(TOOLS.scroll, { bindings: [{ mouseButton: ToolEnums.MouseBindings.Primary }, { mouseButton: ToolEnums.MouseBindings.Wheel }] });
+      this.group.setToolActive(TOOLS.scroll, primary);
     } else {
-      if (this.active === "scroll") this.group.setToolActive(TOOLS.scroll, { bindings: [{ mouseButton: ToolEnums.MouseBindings.Wheel }] });
+      if (this.active === "scroll") this.group.setToolPassive(TOOLS.scroll);
       this.group.setToolActive(TOOLS[id], primary);
     }
     this.active = id;
