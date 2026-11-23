@@ -5,6 +5,7 @@ import { DICOMWEB } from "../api";
 import { dicomDate, modalityColor } from "../format";
 import { reportDecodeError, reportTiming } from "../telemetry";
 import { Icon } from "../ui/Icon";
+import { LogoLoader } from "../ui/LogoLoader";
 import { ScaleRuler } from "./ScaleRuler";
 
 export const SERIES_MIME = "application/x-view-series";
@@ -192,9 +193,9 @@ export function ViewportCell(p: CellProps) {
       {!p.cell && !error && <div className="vp-msg"><span>Arraste uma série para cá</span></div>}
       {over && <div className="vp-drop" aria-hidden="true">Solte para abrir aqui</div>}
       {ready && s.loading && !error && (
-        <div className="vp-busy" role="status" aria-live="polite"><div className="spinner" /><span>Carregando imagem {s.index + 1}…</span></div>
+        <div className="vp-busy" role="status" aria-live="polite"><LogoLoader size={40} /><span>Carregando imagem {s.index + 1}…</span></div>
       )}
-      {loading && !error && <div className="vp-msg"><div className="spinner" /><span>Carregando imagens…</span></div>}
+      {loading && !error && <div className="vp-msg" role="status"><LogoLoader size={64} /><span>Carregando imagens…</span></div>}
       {error && <div role="alert" className="vp-msg error">{error}</div>}
     </div>
   );

@@ -4,11 +4,12 @@ import { DICOMWEB } from "./api";
 import { Viewer } from "./features/Viewer";
 import { prefetchSeries } from "./lib/series-prefetch";
 import { rememberStudy } from "./lib/worklist";
+import { Splash } from "./ui/LogoLoader";
 
 // MPR/3D and fusion pull in the volume loader and are rarely opened: keep them out of the initial bundle.
 const FusionView = lazy(() => import("./features/FusionView").then((m) => ({ default: m.FusionView })));
 const MprView = lazy(() => import("./features/MprView").then((m) => ({ default: m.MprView })));
-const Loading = () => <div role="status" style={{ padding: 24 }}>Carregando…</div>;
+const Loading = () => <Splash message="Carregando visualizador…" />;
 
 // MPR and fusion create their own render engine and replace the stack viewer while open: they never coexist.
 type Mode = { kind: "mpr"; seriesUid: string } | { kind: "fusion"; ct: string; pt: string } | null;
@@ -37,7 +38,7 @@ export function App() {
   }, []);
 
   if (!study) {
-    if (!error) return <div role="status" style={{ padding: 24 }}>Carregando estudo…</div>;
+    if (!error) return <Splash message="Carregando estudo…" hint="Localizando exames no PACS" />;
     const missing = error.startsWith("Nenhum estudo");
     return (
       <div className="fatal" role="alert">

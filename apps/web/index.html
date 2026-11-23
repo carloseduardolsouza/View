@@ -13,7 +13,14 @@
     <script>try{var t=localStorage.getItem("theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}catch(e){}</script>
   </head>
   <body>
-    <div id="root"></div>
+    <!-- shown until React mounts (the bundle is large); same markup/classes as <Splash /> -->
+    <div id="root">
+      <div class="splash" role="status" aria-live="polite">
+        <span class="logo-loader" style="--s:96px" aria-hidden="true"><img src="/logo-genus.png" alt="" /></span>
+        <p class="splash-msg">Carregando visualizador…</p>
+        <span class="splash-bar" aria-hidden="true"><i></i></span>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
