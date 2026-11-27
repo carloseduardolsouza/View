@@ -6,7 +6,7 @@ import { utilities as metadataUtils } from "@cornerstonejs/metadata";
 import { getSeriesFrames, type FrameRef } from "@view/dicom-client";
 import { orientation, type Orient } from "./orientation";
 import type { SeriesGeometry } from "./sync";
-import { fromWindow, toWindow } from "./presets";
+import { CT_PRESETS, fromWindow, toWindow } from "./presets";
 import { describeLoadError } from "./load-error";
 import { spacingOf, type PixelSpacing } from "./scale";
 
@@ -97,7 +97,13 @@ export async function loadSeries(base: string, studyUid: string, seriesUid: stri
 }
 
 /** Grayscale thumbnail pixels: window = 1st..99th percentile, so it works whatever window the DICOM carries. */
-export function windowToBytes(values: ArrayLike<number>, invert: boolean): Uint8ClampedArray {
+export function windowToBytes(values: ArrayLike<number>, invert: boolean, win?: { lo: number; hi: number }): Uint8ClampedArray {
+  if (win) {
+    const out = new Uint8ClampedArray(values.length);
+    const span = win.hi - win.lo || 1;
+    for (let i = 0; i < values.length; i++) { const g = ((values[i]! - win.lo) / span) * 255; out[i] = invert ? 255 - g : g; }
+    return out;
+  }
   const n = values.length;
   const step = Math.max(1, Math.floor(n / 4096));
   const sample: number[] = [];
@@ -151,7 +157,9 @@ export async function renderThumbnail(base: string, studyUid: string, seriesUid:
   if (!ctx) throw new Error("Canvas indisponível.");
   const { width: W, height: H } = canvas;
   // Fast path: the PACS renders a small JPEG (a few KB) instead of us downloading, decoding and windowing the full frame.
-  if (await paintRendered(base, studyUid, seriesUid, f, ctx, W, H)) return;
+  // CT is the exception: the PACS normalises by min/max (padding included), which washes the thumbnail out, so we window it ourselves.
+  const isCT = f.instance["00080060"]?.Value?.[0] === "CT";
+  if (!isCT && await paintRendered(base, studyUid, seriesUid, f, ctx, W, H)) return;
   const img = await imageLoader.loadAndCacheImage(f.imageId);
   const scale = Math.min(W / img.columns, H / img.rows);
   const dw = Math.max(1, Math.round(img.columns * scale));
@@ -170,7 +178,11 @@ export async function renderThumbnail(base: string, studyUid: string, seriesUid:
   const intercept = scaled ? 0 : num(img.intercept, 0);
   const values = new Float32Array(px.length);
   for (let i = 0; i < px.length; i++) values[i] = px[i]! * slope + intercept;
-  const bytes = windowToBytes(values, !!img.invert);
+  // the instance's own window (in modality units, like `values`); a missing or absurdly wide one falls back to percentiles
+  const n0 = (v: unknown) => Number(Array.isArray(v) ? v[0] : v);
+  const dww = n0(f.instance["00281051"]?.Value), dwc = n0(f.instance["00281050"]?.Value);
+  const win = dww > 1 && dww <= 4000 && Number.isFinite(dwc) ? { lo: dwc - dww / 2, hi: dwc + dww / 2 } : undefined;
+  const bytes = windowToBytes(values, !!img.invert, win);
   const out = ctx.createImageData(dw, dh);
   for (let y = 0; y < dh; y++) {
     const sy = Math.min(img.rows - 1, Math.floor(y / scale));
@@ -315,7 +327,8 @@ export class StackView {
     const imageId = this.ids[this.idx] ?? null;
     const props = this.viewport.getProperties();
     const cam = this.viewport.getCamera();
-    const voi = props.voiRange ? toWindow(props.voiRange.lower, props.voiRange.upper) : null;
+    const r = this.rescale;
+    const voi = props.voiRange ? toWindow(props.voiRange.lower * r.slope + r.intercept, props.voiRange.upper * r.slope + r.intercept) : null;
     const plane = imageId ? (metaData.get("imagePlaneModule", imageId) as { rowCosines?: number[]; columnCosines?: number[] } | undefined) : undefined;
     const rotation = this.viewport.getRotation?.() ?? 0;
     const pan = this.viewport.getPan?.() ?? [0, 0];
@@ -376,6 +389,7 @@ export class StackView {
       throw new Error(describeLoadError(e));
     }
     this.idx = 0;
+    await this.applyDefaultWindow();
     this.viewport.render();
     this.prefetch();
     this.emit();
@@ -396,7 +410,9 @@ export class StackView {
       // not decoded yet: flag it so the UI shows the loader until Cornerstone reports this slice
       const id = this.ids[n];
       this.waitFor = id && !cache.getImage(id) ? n : null;
-      void this.viewport.setImageIdIndex(n);
+      // STACK_NEW_IMAGE alone does not always report the awaited slice: the load promise also ends the wait (spinner)
+      const arrived = () => { if (this.waitFor === n && this.ids[n] === id) { this.settle(); this.emitSoon(); } };
+      void Promise.resolve(this.viewport.setImageIdIndex(n)).then(arrived, arrived);
       this.prefetch();
       this.emit();
     }
@@ -437,8 +453,16 @@ export class StackView {
     });
   }
 
+  /** Modality units (HU) -> stored values, when the loader left the pixels unscaled (identity otherwise). */
+  private rescale = { slope: 1, intercept: 0 };
+  private toStored(lower: number, upper: number) {
+    const { slope, intercept } = this.rescale;
+    return { lower: (lower - intercept) / slope, upper: (upper - intercept) / slope };
+  }
+
   setWindow(ww: number, wc: number) {
-    this.viewport.setProperties({ voiRange: fromWindow(ww, wc) });
+    const { lower, upper } = fromWindow(ww, wc);
+    this.viewport.setProperties({ voiRange: this.toStored(lower, upper) });
     this.viewport.render();
     this.emit();
   }
@@ -463,9 +487,37 @@ export class StackView {
     this.emit();
   }
 
+  /**
+   * Cornerstone falls back to the min/max of the pixels (washed out on a CT) when it does not pick up the window from the
+   * metadata. Apply the DICOM window ourselves (CT soft tissue when it is missing/too wide). When the loader did not
+   * rescale the pixels (preScale), the window is converted from modality units back to stored values.
+   */
+  private async applyDefaultWindow() {
+    this.rescale = { slope: 1, intercept: 0 };
+    const id = this.ids[0];
+    if (!id) return;
+    const inst = instanceOf.get(id);
+    const modality = inst?.["00080060"]?.Value?.[0]
+      ?? (metaData.get("generalSeriesModule", id) as { modality?: string } | undefined)?.modality;
+    const num = (v: unknown) => { const n = Number(Array.isArray(v) ? v[0] : v); return Number.isFinite(n) ? n : NaN; };
+    let ww = num(inst?.["00281051"]?.Value), wc = num(inst?.["00281050"]?.Value);
+    const valid = ww > 1 && Number.isFinite(wc) && (modality !== "CT" || ww <= 4000);
+    if (!valid) {
+      if (modality !== "CT") return; // other modalities keep Cornerstone's default
+      ww = CT_PRESETS[0]!.ww; wc = CT_PRESETS[0]!.wc;
+    }
+    this.rescale = { slope: 1, intercept: 0 };
+    try {
+      const img = cache.getImage(id) ?? await imageLoader.loadAndCacheImage(id);
+      if (!img.preScale?.scaled) this.rescale = { slope: num(img.slope) || 1, intercept: num(img.intercept) || 0 };
+    } catch { /* keep identity; the image failure is reported elsewhere */ }
+    this.setWindow(ww, wc);
+  }
+
   /** Back to the default window, zoom, pan, rotation and flips. */
   reset() {
     this.viewport.resetProperties();
+    void this.applyDefaultWindow().then(() => { this.viewport.render(); this.emit(); });
     this.viewport.resetCamera();
     const c = this.viewport.getCamera();
     if (c.flipHorizontal || c.flipVertical) this.viewport.setCamera({ flipHorizontal: false, flipVertical: false });
