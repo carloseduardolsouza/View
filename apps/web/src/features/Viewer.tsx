@@ -34,10 +34,14 @@ type Cells = (CellRef | null)[];
 type Extra = Record<string, { study: StudySummary; series: SeriesSummary[] }>;
 const isCell = (c: CellRef | null | undefined, studyUid: string, seriesUid: string) => !!c && c.studyUid === studyUid && c.seriesUid === seriesUid;
 
+const isPhone = () => typeof matchMedia === "function" && matchMedia("(max-width: 768px)").matches;
+// phones: panels are drawers over the images, so they always start closed and are never remembered (the saved state is the desktop one)
 function loadPanel(side: "left" | "right"): boolean {
+  if (isPhone()) return false;
   try { return localStorage.getItem(`panel-${side}`) !== "closed"; } catch { return true; }
 }
 function savePanel(side: "left" | "right", open: boolean) {
+  if (isPhone()) return;
   try { localStorage.setItem(`panel-${side}`, open ? "open" : "closed"); } catch { /* storage blocked */ }
 }
 type Meta = { authorId: string; authorEmail: string; createdAt: string; seriesUid: string | null };
@@ -559,9 +563,9 @@ export function Viewer({ study, onOpenMpr, onOpenFusion }: ViewerProps) {
       }
       case "study.mpr": if (mprOk) onOpenMpr(activeSeries!.seriesUid); return;
       case "protocol.manage": return setModal("protocols");
-      case "app.focus": { const open = focus; setLeftOpen(open); setRightOpen(open); return; }
-      case "app.toggleLeft": return setLeftOpen((o) => !o);
-      case "app.toggleRight": return setRightOpen((o) => !o);
+      case "app.focus": { if (isPhone()) { setLeftOpen(false); setRightOpen(false); return; } const open = focus; setLeftOpen(open); setRightOpen(open); return; }
+      case "app.toggleLeft": if (isPhone()) setRightOpen(false); return setLeftOpen((o) => !o);
+      case "app.toggleRight": if (isPhone()) setLeftOpen(false); return setRightOpen((o) => !o);
       case "app.shortcuts": return setShowKeys(true);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -604,7 +608,7 @@ export function Viewer({ study, onOpenMpr, onOpenFusion }: ViewerProps) {
       onDragStart={(e) => { e.dataTransfer.setData(SERIES_MIME, JSON.stringify({ studyUid: owner, seriesUid: s.seriesUid } satisfies CellRef)); e.dataTransfer.effectAllowed = "copy"; }}
       title="Clique para abrir na imagem ativa ou arraste para uma imagem da grade"
       aria-current={visible.some((c) => isCell(c, owner, s.seriesUid))} data-active={isCell(cells[active], owner, s.seriesUid)}
-      onClick={() => assignSeries({ studyUid: owner, seriesUid: s.seriesUid })}>
+      onClick={() => { assignSeries({ studyUid: owner, seriesUid: s.seriesUid }); if (isPhone()) setLeftOpen(false); }}>
       <Thumb studyUid={owner} seriesUid={s.seriesUid} modality={s.modality} />
       <span>
         <b>{serName(s)}</b>
@@ -616,7 +620,7 @@ export function Viewer({ study, onOpenMpr, onOpenFusion }: ViewerProps) {
   return (
     <div className={`app pacs${leftOpen ? "" : " hide-left"}${rightOpen ? "" : " hide-right"}`}>
       <Topbar
-        end={<SoundButton />}
+        end={<span className="m-hide"><SoundButton /></span>}
         chip={<div className="study-chip"><i /><span>{patient}</span>{study.modalities[0] && <em>{study.modalities.join(" ")}</em>}</div>}
       >
       <Toolbar
@@ -645,9 +649,10 @@ export function Viewer({ study, onOpenMpr, onOpenFusion }: ViewerProps) {
       />
         <button className="btn sq" onClick={() => run("app.toggleLeft")} title="Painel esquerdo (estudo e séries)" aria-label="Alternar painel esquerdo" aria-pressed={leftOpen}><Icon name="panelL" /></button>
         <button className="btn sq" onClick={() => run("app.toggleRight")} title="Painel direito (ajustes e medidas)" aria-label="Alternar painel direito" aria-pressed={rightOpen}><Icon name="panelR" /></button>
-        <button className="btn pri" onClick={() => run("app.focus")} title="Modo foco: esconde os dois painéis" aria-pressed={focus}><Icon name="full" />Foco</button>
+        <button className="btn pri m-hide" onClick={() => run("app.focus")} title="Modo foco: esconde os dois painéis" aria-pressed={focus}><Icon name="full" />Foco</button>
       </Topbar>
 
+      {(leftOpen || rightOpen) && <div className="scrim" aria-hidden onClick={() => { setLeftOpen(false); setRightOpen(false); }} />}
       <div className="main">
         <aside className="side left">
           <section className="card pad study" style={{ "--i": 1 } as CSSProperties}>
@@ -734,20 +739,20 @@ export function Viewer({ study, onOpenMpr, onOpenFusion }: ViewerProps) {
           </div>
 
           <div className="card dock">
-            <button className="tool" title="Primeira imagem" aria-label="Primeira imagem" disabled={!ready} onClick={() => run("slice.first")}><Icon name="first" /></button>
+            <button className="tool m-hide" title="Primeira imagem" aria-label="Primeira imagem" disabled={!ready} onClick={() => run("slice.first")}><Icon name="first" /></button>
             <button className="tool" title="Imagem anterior" aria-label="Imagem anterior" disabled={!ready} onClick={() => run("slice.prev")}><Icon name="prev" /></button>
             <button className={`tool${playing ? " on" : ""}`} title="Reproduzir cine" aria-label={playing ? "Pausar cine" : "Reproduzir cine"} aria-pressed={playing} disabled={!ready || (activeState?.count ?? 0) < 2} onClick={() => setPlaying((v) => !v)}>
               <Icon name={playing ? "pause" : "play"} />
             </button>
             <button className="tool" title="Próxima imagem" aria-label="Próxima imagem" disabled={!ready} onClick={() => run("slice.next")}><Icon name="next" /></button>
-            <button className="tool" title="Última imagem" aria-label="Última imagem" disabled={!ready} onClick={() => run("slice.last")}><Icon name="last" /></button>
+            <button className="tool m-hide" title="Última imagem" aria-label="Última imagem" disabled={!ready} onClick={() => run("slice.last")}><Icon name="last" /></button>
             <input type="range" className="grow" aria-label="Imagem" min={0} max={Math.max(0, (activeState?.count ?? 1) - 1)} value={activeState?.index ?? 0} disabled={!ready}
               style={{ "--f": `${frac * 100}%` } as CSSProperties} onChange={(e) => activeView()?.goTo(Number(e.target.value))} />
             <span className="mono">Im {ready ? activeState!.index + 1 : 0}/{activeState?.count ?? 0}</span>
-            <span className="lbl">FPS</span>
-            <input type="range" aria-label="Quadros por segundo" min={1} max={30} value={fps} style={{ width: 90, "--f": `${((fps - 1) / 29) * 100}%` } as CSSProperties} onChange={(e) => setFps(Number(e.target.value))} />
-            <span className="mono">{fps}</span>
-            <button className={`chip pill${loop ? " on" : ""}`} aria-pressed={loop} onClick={() => setLoop((v) => !v)}>Ciclo</button>
+            <span className="lbl m-hide">FPS</span>
+            <input type="range" className="m-hide" aria-label="Quadros por segundo" min={1} max={30} value={fps} style={{ width: 90, "--f": `${((fps - 1) / 29) * 100}%` } as CSSProperties} onChange={(e) => setFps(Number(e.target.value))} />
+            <span className="mono m-hide">{fps}</span>
+            <button className={`chip pill m-hide${loop ? " on" : ""}`} aria-pressed={loop} onClick={() => setLoop((v) => !v)}>Ciclo</button>
           </div>
         </section>
 

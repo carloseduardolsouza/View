@@ -28,12 +28,12 @@ const MEASURE: ToolDef[] = [
 interface Item { id: string; icon: IconName; label: string; tip: string; run: () => void; on?: boolean }
 
 /** Primary button + dropdown with the sibling options; the main button shows the active (or last picked) one. */
-function Split({ name, items }: { name: string; items: Item[] }) {
+function Split({ name, items, className = "" }: { name: string; items: Item[]; className?: string }) {
   const [last, setLast] = useState(items[0]!.id);
   const main = items.find((i) => i.on) ?? items.find((i) => i.id === last) ?? items[0]!;
   const pick = (i: Item) => { setLast(i.id); i.run(); };
   return (
-    <div className="split">
+    <div className={`split ${className}`}>
       <button className={`tool${items.some((i) => i.on) ? " on" : ""}`} title={main.tip} aria-label={main.label} aria-pressed={main.on} onClick={() => pick(main)}><Icon name={main.icon} /></button>
       <Popover label={`Mais opções: ${name}`}>
         {(close) => items.map((i) => (
@@ -74,7 +74,7 @@ export function Toolbar(p: ToolbarProps) {
       <div className="grp"><Split name="navegação" items={NAV.map(toolItem)} /></div>
       <div className="grp"><Split name="medidas" items={MEASURE.map(toolItem)} /></div>
       <div className="grp">
-        <Split name="girar e espelhar" items={[
+        <Split name="girar e espelhar" className="m-hide" items={[
           cmdItem("view.rotateRight", "rotR", "Girar à direita"),
           cmdItem("view.rotateLeft", "rotL", "Girar à esquerda"),
           cmdItem("view.flipH", "flipH", "Espelhar na horizontal"),
@@ -83,9 +83,9 @@ export function Toolbar(p: ToolbarProps) {
         {act("inv", "Inverter tons", "view.invert", p.invertOn)}
         {act("reset", "Restaurar imagem", "view.reset")}
       </div>
-      <div className="grp"><Split name="layout" items={layouts} /></div>
-      {p.extra}
-      <div className="grp">{act("keys", "Atalhos de teclado", "app.shortcuts")}</div>
+      <div className="grp m-hide"><Split name="layout" items={layouts} /></div>
+      {p.extra && <div className="tbar-extra m-hide">{p.extra}</div>}
+      <div className="grp m-hide">{act("keys", "Atalhos de teclado", "app.shortcuts")}</div>
     </div>
   );
 }
