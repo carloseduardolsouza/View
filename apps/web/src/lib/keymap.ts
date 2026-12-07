@@ -15,6 +15,7 @@ export const COMMANDS: Command[] = [
   { id: "tool.arrow", label: "Seta com texto", group: "Ferramentas", key: "t" },
   { id: "tool.label", label: "Texto", group: "Ferramentas", key: "x" },
   { id: "tool.magnify", label: "Lupa", group: "Ferramentas", key: "7" },
+  { id: "tool.pointer", label: "Ponteiro (sem ação)", group: "Ferramentas", key: "Escape" },
   { id: "view.probe", label: "Sonda de valor (HU)", group: "Imagem", key: "8" },
   { id: "view.annotations", label: "Mostrar/ocultar medidas", group: "Imagem", key: "6" },
   { id: "view.tags", label: "Tags DICOM da imagem", group: "Imagem", key: "ctrl+i" },

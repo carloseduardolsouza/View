@@ -79,7 +79,7 @@ export function Viewer({ study, onOpenMpr, onOpenFusion }: ViewerProps) {
   const [layout, setLayout] = useState<Layout>(1);
   const [cells, setCells] = useState<Cells>([null, null, null, null]);
   const [active, setActive] = useState(0);
-  const [tool, setTool] = useState<ToolId>("windowLevel");
+  const [tool, setTool] = useState<ToolId>("pointer");
   const [states, setStates] = useState<Record<number, ViewState>>({});
   const [session, setSession] = useState<ToolSession | null>(null);
   const [fatal, setFatal] = useState("");
@@ -703,7 +703,7 @@ export function Viewer({ study, onOpenMpr, onOpenFusion }: ViewerProps) {
 
         <section className="center">
           <CompareNote sync={sync} refLines={refLines} info={compare} onSync={(p) => setSync((s) => ({ ...s, ...p }))} />
-          <div className="vpgrid" data-n={layout} data-max={maxed && layout > 1 ? "" : undefined}>
+          <div className="vpgrid" data-tool={tool} data-n={layout} data-max={maxed && layout > 1 ? "" : undefined}>
             {visible.map((cell, i) => {
               const info = infoOf(cell);
               return (

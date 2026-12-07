@@ -20,6 +20,7 @@ export const TOOLS = {
   arrow: ArrowAnnotateTool.toolName,
   label: LabelTool.toolName,
   magnify: MagnifyTool.toolName,
+  pointer: "", // plain pointer: the left button does nothing
 } as const;
 export type ToolId = keyof typeof TOOLS;
 
@@ -38,7 +39,7 @@ export type AskText = (initial: string) => Promise<string | null>;
 
 export class ToolSession {
   private group: NonNullable<ReturnType<typeof ToolGroupManager.createToolGroup>>;
-  private active: ToolId = "windowLevel";
+  private active: ToolId = "pointer";
 
   /** `askText` replaces the browser's prompt() for arrow/label annotations. */
   constructor(askText: AskText) {
@@ -47,22 +48,23 @@ export class ToolSession {
     if (!g) throw new Error("Não foi possível criar o grupo de ferramentas.");
     this.group = g;
     const text = {
-      // new annotation: empty text makes Cornerstone discard it; editing: cancelling keeps the old text
+      // new annotation: empty text makes Cornerstone discard it (Esc = null); editing: cancelling keeps the old text
       getTextCallback: (done: (t: string) => void) => { void askText("").then((t) => done(t ?? "")); },
       changeTextCallback: (data: { data?: { label?: string; text?: string } }, _e: unknown, done: (t: string) => void) => {
         void askText(data?.data?.label ?? data?.data?.text ?? "").then((t) => t && done(t));
       },
     };
+    // an arrow is useful without text: Enter on an empty box keeps it (a blank label), only Esc discards it
+    const arrowText = { ...text, getTextCallback: (done: (t: string) => void) => { void askText("").then((t) => done(t === null ? "" : t || " ")); } };
     for (const c of CLASSES) {
-      const isText = c === ArrowAnnotateTool || c === LabelTool;
       // the 2nd argument IS the tool configuration (not wrapped in { configuration }): a wrapper silently keeps the default window.prompt()
-      g.addTool(c.toolName, isText ? text : undefined);
+      g.addTool(c.toolName, c === ArrowAnnotateTool ? arrowText : c === LabelTool ? text : undefined);
     }
     // the wheel is handled by StackView itself (it waits for unloaded slices instead of skipping them); the scroll tool only owns the left-drag mode
     g.setToolPassive(TOOLS.scroll);
     g.setToolActive(TOOLS.pan, { bindings: [{ mouseButton: ToolEnums.MouseBindings.Auxiliary }] });
     g.setToolActive(TOOLS.zoom, { bindings: [{ mouseButton: ToolEnums.MouseBindings.Secondary }] });
-    this.setActive("windowLevel");
+    this.setActive("pointer");
   }
 
   private refLines = false;
@@ -95,13 +97,17 @@ export class ToolSession {
     if (this.active !== id) {
       if (ANNOTATION_TOOLS.includes(this.active)) this.group.setToolPassive(prev);
       else if (this.active === "windowLevel" || this.active === "magnify") this.group.setToolDisabled(prev);
-      else if (this.active === "zoom" || this.active === "pan") this.group.setToolActive(prev, { bindings: [{ mouseButton: this.active === "pan" ? ToolEnums.MouseBindings.Auxiliary : ToolEnums.MouseBindings.Secondary }] });
+      else if (this.active === "zoom" || this.active === "pan") {
+        // setToolActive MERGES bindings: drop them all first, or pan/zoom keeps the left button under the next tool
+        this.group.setToolPassive(prev, { removeAllBindings: true });
+        this.group.setToolActive(prev, { bindings: [{ mouseButton: this.active === "pan" ? ToolEnums.MouseBindings.Auxiliary : ToolEnums.MouseBindings.Secondary }] });
+      }
     }
     if (id === "scroll") {
       this.group.setToolActive(TOOLS.scroll, primary);
     } else {
       if (this.active === "scroll") this.group.setToolPassive(TOOLS.scroll);
-      this.group.setToolActive(TOOLS[id], primary);
+      if (id !== "pointer") this.group.setToolActive(TOOLS[id], primary);
     }
     this.active = id;
   }

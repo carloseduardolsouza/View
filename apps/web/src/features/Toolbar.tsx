@@ -8,6 +8,7 @@ import { keyLabel, type Keymap } from "../lib/keymap";
 interface ToolDef { id: ToolId; icon: IconName; label: string }
 
 const NAV: ToolDef[] = [
+  { id: "pointer", icon: "pointer", label: "Ponteiro (sem ação)" },
   { id: "scroll", icon: "scroll", label: "Rolar cortes" },
   { id: "windowLevel", icon: "wl", label: "Janela / nível" },
   { id: "zoom", icon: "zoom", label: "Zoom" },

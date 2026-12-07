@@ -35,11 +35,11 @@ export function InlineText({ initial, x, y, onDone }: { initial: string; x: numb
       placeholder="Digite o texto"
       onKeyDown={(e) => {
         e.stopPropagation();
-        if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); finish(box.current?.value.trim() || null); }
+        if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); finish(box.current?.value.trim() ?? ""); }
         else if (e.key === "Escape") { e.preventDefault(); finish(null); }
       }}
       // ignore the blur caused by the opening click; afterwards leaving the box commits what was typed
-      onBlur={() => { if (performance.now() - born.current > 300) finish(box.current?.value.trim() || null); }}
+      onBlur={() => { if (performance.now() - born.current > 300) finish(box.current?.value.trim() ?? ""); }}
     />
   );
 }
