@@ -303,12 +303,26 @@ export class StackView {
 
     // Cornerstone does not watch the element size: without this the canvas is stretched by CSS while its drawing
     // buffer keeps the old size, which deforms the image. Resize on the next frame and keep zoom/pan so it stays proportional.
+    // A hidden viewport (another one maximised, or only the active one shown on phones) has size 0: the engine resizes
+    // every viewport whenever any one changes, which ruins the hidden one's zoom/pan. Remember its camera while hidden
+    // and put it back when it shows again, so each image comes back exactly as the user left it.
     let frame = 0;
+    let hiddenCam: { cam: Types.ICamera; zoom: number; pan: Types.Point2 } | null = null;
     const ro = new ResizeObserver(() => {
+      if ((element.clientWidth === 0 || element.clientHeight === 0) && !hiddenCam && this.ids.length) {
+        hiddenCam = { cam: this.viewport.getCamera(), zoom: this.viewport.getZoom(), pan: this.viewport.getPan() };
+      }
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         if (element.clientWidth > 0 && element.clientHeight > 0) {
           this.engine.resize(true, true);
+          if (hiddenCam) {
+            const h = hiddenCam;
+            hiddenCam = null;
+            this.viewport.setCamera(h.cam);
+            this.viewport.setZoom(h.zoom);
+            this.viewport.setPan(h.pan);
+          }
           this.engine.render(); // resizing clears the canvases of every viewport
         }
       });
